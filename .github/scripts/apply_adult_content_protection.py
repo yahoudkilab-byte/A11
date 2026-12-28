@@ -442,10 +442,43 @@ monitor = r'''package com.agon.app.enforcement
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.os.SystemClock
 import com.agon.app.data.CoinBank
 
 object SessionBreakMonitor {
+    @Volatile private var screenReceiverRegistered = false
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> onScreenOff(context)
+                Intent.ACTION_SCREEN_ON -> onScreenOn(context)
+            }
+        }
+    }
+
+    private fun ensureScreenReceiver(context: Context) {
+        if (screenReceiverRegistered) return
+        synchronized(this) {
+            if (screenReceiverRegistered) return
+            val app = context.applicationContext
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            try {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    app.registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    @Suppress("DEPRECATION")
+                    app.registerReceiver(screenReceiver, filter)
+                }
+                screenReceiverRegistered = true
+            } catch (_: Throwable) { }
+        }
+    }
+
     private const val PREFS = "meferes_session_break"
     private const val START = "session_start_elapsed"
     private const val LAST = "session_last_seen_elapsed"
@@ -472,6 +505,7 @@ object SessionBreakMonitor {
     }
 
     fun onForeground(context: Context, foregroundPackage: String) {
+        ensureScreenReceiver(context)
         val state = CoinBank.state.value
         val mode = state.activeMode.toString().uppercase()
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
