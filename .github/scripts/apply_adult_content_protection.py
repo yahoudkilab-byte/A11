@@ -403,7 +403,11 @@ manifest = 'app/src/main/AndroidManifest.xml'
 edit(manifest,
      '        <service\n            android:name=".enforcement.AdultContentVpnService"',
      '''        <receiver android:name=".enforcement.SessionBreakReceiver" android:exported="false">
-            <intent-filter><action android:name="android.intent.action.SCREEN_OFF" /></intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SCREEN_OFF" />
+                <action android:name="android.intent.action.SCREEN_ON" />
+                <action android:name="android.intent.action.USER_PRESENT" />
+            </intent-filter>
         </receiver>
 
         <activity
@@ -449,8 +453,22 @@ object SessionBreakMonitor {
     private const val BREAK_START = "session_break_start_wall"
 
     fun onScreenOff(context: Context) {
+        // A locked/off screen is not part of an active phone-use session.
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .remove(START).remove(LAST).apply()
+    }
+
+    fun onScreenOn(context: Context) {
+        val state = CoinBank.state.value
+        val mode = state.activeMode.toString().uppercase()
+        if (!state.sessionBreakEnabled || mode.contains("KID") || mode.contains("CHILD")) return
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.getLong(BREAK_END, 0L) > System.currentTimeMillis()) return
+        // Start at screen-on/unlock, never at the time the screen was previously turned off.
+        if (prefs.getLong(START, 0L) == 0L) {
+            val now = SystemClock.elapsedRealtime()
+            prefs.edit().putLong(START, now).putLong(LAST, now).apply()
+        }
     }
 
     fun onForeground(context: Context, foregroundPackage: String) {
@@ -507,7 +525,10 @@ object SessionBreakMonitor {
 
 class SessionBreakReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SCREEN_OFF) SessionBreakMonitor.onScreenOff(context)
+        when (intent?.action) {
+            Intent.ACTION_SCREEN_OFF -> SessionBreakMonitor.onScreenOff(context)
+            Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> SessionBreakMonitor.onScreenOn(context)
+        }
     }
 }
 '''
