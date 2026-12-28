@@ -1,0 +1,54 @@
+diff --git a/app/src/main/java/com/agon/app/MainActivity.kt b/app/src/main/java/com/agon/app/MainActivity.kt
+--- a/app/src/main/java/com/agon/app/MainActivity.kt
++++ b/app/src/main/java/com/agon/app/MainActivity.kt
+@@ -132,7 +132,14 @@ fun MainApp(homeSignal: Int, resumeSignal: Int) {
+         ) {
+             composable("home") {
+                 HomeScreen(state, apps, loading, error, level,
+-                    onLaunch = { launchTarget = it }, onLongPress = { if (!state.securityMode) actionTarget = it },
++                    onLaunch = { app ->
++                        if (CoinBank.balance(state) > 0) {
++                            when (CoinBank.startSession(app.pkg, app.label, com.agon.app.data.SessionMode.FREE, 1)) {
++                                StartResult.OK -> if (!AppCatalog.launch(ctx, app.pkg)) Toast.makeText(ctx, "Could not open ${app.label}", Toast.LENGTH_SHORT).show()
++                                else -> launchTarget = app
++                            }
++                        } else launchTarget = app
++                    }, onLongPress = { if (!state.securityMode) actionTarget = it },
+                     onNavigate = { destination ->
+                         if (!state.securityMode || destination == "apps") nav.navigate(destination) { launchSingleTop = true }
+                     }, notify = notify)
+@@ -140,7 +147,14 @@ fun MainApp(homeSignal: Int, resumeSignal: Int) {
+             composable("apps") {
+                 AppDrawerScreen(state, apps, loading, error,
+                     onBack = { if (!state.securityMode) nav.popBackStack() },
+-                    onLaunch = { launchTarget = it }, onLongPress = { if (!state.securityMode) actionTarget = it },
++                    onLaunch = { app ->
++                        if (CoinBank.balance(state) > 0) {
++                            when (CoinBank.startSession(app.pkg, app.label, com.agon.app.data.SessionMode.FREE, 1)) {
++                                StartResult.OK -> if (!AppCatalog.launch(ctx, app.pkg)) Toast.makeText(ctx, "Could not open ${app.label}", Toast.LENGTH_SHORT).show()
++                                else -> launchTarget = app
++                            }
++                        } else launchTarget = app
++                    }, onLongPress = { if (!state.securityMode) actionTarget = it },
+                     onHidden = { if (!state.securityMode) nav.navigate("hidden") }, onRetry = { vm.refresh() })
+             }
+diff --git a/app/src/main/java/com/agon/app/ui/GateActivity.kt b/app/src/main/java/com/agon/app/ui/GateActivity.kt
+--- a/app/src/main/java/com/agon/app/ui/GateActivity.kt
++++ b/app/src/main/java/com/agon/app/ui/GateActivity.kt
+@@ -45,6 +45,18 @@ class GateActivity : ComponentActivity() {
+         super.onCreate(savedInstanceState)
+         val pkg = intent.getStringExtra(EXTRA_PKG) ?: run { finish(); return }
+         val label = intent.getStringExtra(EXTRA_LABEL) ?: pkg
++        // With an available balance, start the default one-minute free session and
++        // open the requested app directly. The chooser is only needed at zero balance.
++        if (CoinBank.balance() > 0) {
++            when (CoinBank.startSession(pkg, label, com.agon.app.data.SessionMode.FREE, 1)) {
++                StartResult.OK -> {
++                    AppCatalog.launch(this, pkg)
++                    finish()
++                    return
++                }
++                else -> Unit // Balance may have changed; show the chooser below.
++            }
++        }
+         setContent {
