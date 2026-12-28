@@ -668,6 +668,47 @@ class SessionBreakActivity : Activity() {
             setPadding(0, 12, 0, 0)
         }
         root.addView(progressLabel)
+
+        // Keep four essential apps available while the mandatory rest screen is active.
+        val shortcuts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(0, 32, 0, 0)
+        }
+        fun addShortcutRow(firstLabel: String, firstIntent: android.content.Intent,
+                           secondLabel: String, secondIntent: android.content.Intent) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            fun addShortcut(label: String, launchIntent: android.content.Intent) {
+                val button = android.widget.Button(this).apply {
+                    text = label
+                    isAllCaps = false
+                    textSize = 14f
+                    setOnClickListener {
+                        try {
+                            startActivity(launchIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                        } catch (_: Throwable) { }
+                    }
+                }
+                row.addView(button, LinearLayout.LayoutParams(0, 56, 1f).apply {
+                    setMargins(6, 6, 6, 6)
+                })
+            }
+            addShortcut(firstLabel, firstIntent)
+            addShortcut(secondLabel, secondIntent)
+            shortcuts.addView(row, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        addShortcutRow("الهاتف", android.content.Intent(android.content.Intent.ACTION_DIAL),
+            "الرسائل", android.content.Intent(android.content.Intent.ACTION_SENDTO,
+                android.net.Uri.parse("smsto:")))
+        addShortcutRow("المنبه", android.content.Intent(android.provider.AlarmClock.ACTION_SET_ALARM),
+            "الخرائط", android.content.Intent(android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse("geo:0,0?q=nearby places")))
+        root.addView(shortcuts)
         setContentView(root)
         tick.run()
     }
