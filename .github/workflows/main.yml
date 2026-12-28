@@ -137,6 +137,15 @@ jobs:
           git apply "$GITHUB_WORKSPACE/.github/patches/apps-drawer-transparent-timer.patch"
           echo "Apps drawer and transparent timer changes applied"
 
+      - name: Open apps directly when Coins are available
+        shell: bash
+        run: |
+          set -euo pipefail
+          DIR="${{ steps.project.outputs.dir }}"
+          cd "$DIR"
+          git apply "$GITHUB_WORKSPACE/.github/patches/coins-auto-open.patch"
+          echo "Direct app opening with positive balance applied"
+
       # 6. Detect Gradle version
       - name: Detect Gradle version
         id: gradle
