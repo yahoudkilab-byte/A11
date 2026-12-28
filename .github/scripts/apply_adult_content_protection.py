@@ -446,6 +446,7 @@ object SessionBreakMonitor {
     private const val START = "session_start_elapsed"
     private const val LAST = "session_last_seen_elapsed"
     private const val BREAK_END = "session_break_end_wall"
+    private const val BREAK_START = "session_break_start_wall"
 
     fun onScreenOff(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
@@ -457,7 +458,7 @@ object SessionBreakMonitor {
         val mode = state.activeMode.toString().uppercase()
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (!state.sessionBreakEnabled || mode.contains("KID") || mode.contains("CHILD")) {
-            prefs.edit().remove(BREAK_END).remove(START).remove(LAST).apply()
+            prefs.edit().remove(BREAK_END).remove(BREAK_START).remove(START).remove(LAST).apply()
             return
         }
         val nowElapsed = SystemClock.elapsedRealtime()
@@ -472,7 +473,7 @@ object SessionBreakMonitor {
             }
             return
         } else if (breakEnd != 0L) {
-            prefs.edit().remove(BREAK_END).remove(START).remove(LAST).apply()
+            prefs.edit().remove(BREAK_END).remove(BREAK_START).remove(START).remove(LAST).apply()
         }
 
         val last = prefs.getLong(LAST, 0L)
@@ -484,7 +485,8 @@ object SessionBreakMonitor {
         prefs.edit().putLong(LAST, nowElapsed).apply()
 
         if (nowElapsed - start >= 50L * 60L * 1000L) {
-            prefs.edit().putLong(BREAK_END, nowWall + 30L * 60L * 1000L).apply()
+            prefs.edit().putLong(BREAK_START, nowWall)
+                .putLong(BREAK_END, nowWall + 30L * 60L * 1000L).apply()
             context.startActivity(Intent(context, SessionBreakActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
         }
@@ -493,6 +495,14 @@ object SessionBreakMonitor {
     fun remainingMillis(context: Context): Long =
         (context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(BREAK_END, 0L)
             - System.currentTimeMillis()).coerceAtLeast(0L)
+
+    fun elapsedPercent(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val start = prefs.getLong(BREAK_START, 0L)
+        if (start == 0L) return 0
+        val elapsed = (System.currentTimeMillis() - start).coerceIn(0L, 30L * 60L * 1000L)
+        return ((elapsed * 100L) / (30L * 60L * 1000L)).toInt()
+    }
 }
 
 class SessionBreakReceiver : BroadcastReceiver() {
@@ -512,6 +522,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import com.agon.app.data.CoinBank
 import java.util.Locale
@@ -519,6 +530,8 @@ import java.util.Locale
 class SessionBreakActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var countdown: TextView
+    private lateinit var progress: ProgressBar
+    private lateinit var progressLabel: TextView
     private val tick = object : Runnable {
         override fun run() {
             if (isFinishing) return
@@ -527,6 +540,10 @@ class SessionBreakActivity : Activity() {
             val totalSeconds = (remaining + 999L) / 1000L
             countdown.text = String.format(Locale.getDefault(), "%02d:%02d:%02d",
                 totalSeconds / 3600L, (totalSeconds / 60L) % 60L, totalSeconds % 60L)
+            val elapsedPercent = SessionBreakMonitor.elapsedPercent(this@SessionBreakActivity)
+            val remainingPercent = 100 - elapsedPercent
+            progress.progress = elapsedPercent
+            progressLabel.text = "Elapsed: $elapsedPercent%     Remaining: $remainingPercent%"
             handler.postDelayed(this, 1000L)
         }
     }
@@ -561,6 +578,22 @@ class SessionBreakActivity : Activity() {
             gravity = Gravity.CENTER
         }
         root.addView(countdown)
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            progressTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.rgb(255, 190, 70))
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.DKGRAY)
+        }
+        root.addView(progress, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 18
+        ).apply { topMargin = 28 })
+        progressLabel = TextView(this).apply {
+            textSize = 14f
+            setTextColor(android.graphics.Color.LTGRAY)
+            gravity = Gravity.CENTER
+            setPadding(0, 12, 0, 0)
+        }
+        root.addView(progressLabel)
         setContentView(root)
         tick.run()
     }
