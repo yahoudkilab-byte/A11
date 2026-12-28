@@ -136,6 +136,15 @@ jobs:
           sed -n '1,410p' "$DIR/app/src/main/java/com/agon/app/ui/screens/SettingsScreen.kt"
           echo "=== MANIFEST ADMIN / ACCESSIBILITY ==="
           sed -n '80,145p' "$DIR/app/src/main/AndroidManifest.xml"
+          echo "=== ACCESSIBILITY SERVICE FILES ==="
+          grep -R -l 'AccessibilityService' "$DIR/app/src/main/java" "$DIR/app/src/main/res" 2>/dev/null | sort || true
+          while IFS= read -r F; do
+            echo "=== ACCESSIBILITY SOURCE: $F ==="
+            sed -n '1,260p' "$F"
+          done < <(grep -R -l 'AccessibilityService' "$DIR/app/src/main/java" 2>/dev/null)
+          echo "=== ACCESSIBILITY XML AND MANIFEST ==="
+          find "$DIR/app/src/main/res" -type f | grep -Ei 'accessibility|service' | sort | while read F; do echo "=== $F ==="; cat "$F"; done
+          sed -n '1,150p' "$DIR/app/src/main/AndroidManifest.xml"
 
       # 6. Apply maintained source patch
       - name: Apply uninstall Coins feature
