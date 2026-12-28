@@ -14,8 +14,8 @@ def edit(rel, old, new):
 # Persist the feature toggle with the existing app state.
 edit(
     "app/src/main/java/com/agon/app/data/Models.kt",
-    '    val securityMode: Boolean = false,\n    val uninstallUnlockPurchased: Boolean = false,',
-    '    val securityMode: Boolean = false,\n    val strictSettingsProtection: Boolean = false,\n    val uninstallUnlockPurchased: Boolean = false,'
+    '    val securityMode: Boolean = false,',
+    '    val securityMode: Boolean = false,\n    val strictSettingsProtection: Boolean = false,'
 )
 
 # Store the setting and charge only after explicit PIN + payment confirmation.
