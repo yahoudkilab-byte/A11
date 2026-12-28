@@ -341,7 +341,7 @@ main_src = main_src.replace(
 
 print('Applied VPN adult filtering, removed Break Mode UI, and removed app-opening chooser UI.')
 
-# --- Session break: 50 minutes per uninterrupted screen-on session, then 30 minutes locked. ---
+# --- Session break: Work uses 15 minutes then 5 minutes; other modes retain 50/30. ---
 models = 'app/src/main/java/com/agon/app/data/Models.kt'
 edit(models,
      '    val strictSettingsProtection: Boolean = false,',
@@ -376,10 +376,10 @@ mp.write_text(ms, encoding='utf-8')
 # Add Guard control; disabling is a confirmed 5000-Coins purchase.
 settings = 'app/src/main/java/com/agon/app/ui/screens/SettingsScreen.kt'
 session_card = '''            item {
-                SectionLabel("Session Break · 50 / 30 minutes", Modifier.padding(start = 20.dp, top = 16.dp))
+                SectionLabel("Session Break · Work 15 / 5 minutes", Modifier.padding(start = 20.dp, top = 16.dp))
                 LuxCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp), padding = PaddingValues(14.dp)) {
                     Text("Phone session rest", color = Ivory, fontWeight = FontWeight.SemiBold)
-                    Text("After 50 continuous minutes of phone use, MEFERES opens a 30-minute rest timer. Works in Work and Entertainment modes; automatically ignored in Kids mode.", color = Muted, fontSize = 12.sp)
+                    Text("In Work mode, 15 minutes of continuous use triggers a 5-minute break. Other supported modes retain 50 minutes of use and a 30-minute break. Kids mode is excluded.", color = Muted, fontSize = 12.sp)
                     Text(if (currentState.sessionBreakEnabled) "Status: Enabled" else "Status: Disabled", color = if (currentState.sessionBreakEnabled) Emerald else Muted, fontSize = 12.sp)
                     TextButton(onClick = {
                         if (currentState.sessionBreakEnabled) {
@@ -502,9 +502,11 @@ object SessionBreakMonitor {
         }
         prefs.edit().putLong(LAST, nowElapsed).apply()
 
-        if (nowElapsed - start >= 50L * 60L * 1000L) {
+        val sessionMinutes = if (mode.contains("WORK")) 15L else 50L
+        val breakMinutes = if (mode.contains("WORK")) 5L else 30L
+        if (nowElapsed - start >= sessionMinutes * 60L * 1000L) {
             prefs.edit().putLong(BREAK_START, nowWall)
-                .putLong(BREAK_END, nowWall + 30L * 60L * 1000L).apply()
+                .putLong(BREAK_END, nowWall + breakMinutes * 60L * 1000L).apply()
             context.startActivity(Intent(context, SessionBreakActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
         }
@@ -518,8 +520,10 @@ object SessionBreakMonitor {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val start = prefs.getLong(BREAK_START, 0L)
         if (start == 0L) return 0
-        val elapsed = (System.currentTimeMillis() - start).coerceIn(0L, 30L * 60L * 1000L)
-        return ((elapsed * 100L) / (30L * 60L * 1000L)).toInt()
+        val mode = CoinBank.state.value.activeMode.toString().uppercase()
+        val breakMinutes = if (mode.contains("WORK")) 5L else 30L
+        val elapsed = (System.currentTimeMillis() - start).coerceIn(0L, breakMinutes * 60L * 1000L)
+        return ((elapsed * 100L) / (breakMinutes * 60L * 1000L)).toInt()
     }
 }
 
@@ -587,7 +591,7 @@ class SessionBreakActivity : Activity() {
             gravity = Gravity.CENTER
         })
         root.addView(TextView(this).apply {
-            text = "Your phone session exceeded 50 minutes.\nTake a 30-minute break."
+            text = "Your phone session limit was reached.\nPlease take a break."
             textSize = 16f
             setTextColor(android.graphics.Color.LTGRAY)
             gravity = Gravity.CENTER
@@ -654,8 +658,10 @@ edit(monitor_rel,
     fun sessionElapsedPercent(context: Context): Int {
         val start = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(START, 0L)
         if (start == 0L) return 0
-        val elapsed = (android.os.SystemClock.elapsedRealtime() - start).coerceIn(0L, 50L * 60L * 1000L)
-        return ((elapsed * 100L) / (50L * 60L * 1000L)).toInt()
+        val mode = CoinBank.state.value.activeMode.toString().uppercase()
+        val sessionMinutes = if (mode.contains("WORK")) 15L else 50L
+        val elapsed = (android.os.SystemClock.elapsedRealtime() - start).coerceIn(0L, sessionMinutes * 60L * 1000L)
+        return ((elapsed * 100L) / (sessionMinutes * 60L * 1000L)).toInt()
     }
 
     fun isBreakActive(context: Context): Boolean = remainingMillis(context) > 0L''')
@@ -709,7 +715,9 @@ object SessionBreakIndicator {
                 .getLong("session_start_elapsed", 0L)
             if (startField == 0L) { hide(); return }
             val elapsedMs = (android.os.SystemClock.elapsedRealtime() - startField).coerceAtLeast(0L)
-            val remainingMs = (50L * 60L * 1000L - elapsedMs).coerceAtLeast(0L)
+            val mode = com.agon.app.data.CoinBank.state.value.activeMode.toString().uppercase()
+            val sessionMinutes = if (mode.contains("WORK")) 15L else 50L
+            val remainingMs = (sessionMinutes * 60L * 1000L - elapsedMs).coerceAtLeast(0L)
             val mins = remainingMs / 60000L
             val secs = (remainingMs / 1000L) % 60L
             percentText?.text = "$percent%"
@@ -748,7 +756,7 @@ object SessionBreakIndicator {
             setTextColor(Color.WHITE)
         }
         timerText = TextView(service).apply {
-            text = "50:00"
+            text = if (com.agon.app.data.CoinBank.state.value.activeMode.toString().uppercase().contains("WORK")) "15:00" else "50:00"
             textSize = 10f
             setTextColor(Color.LTGRAY)
         }
