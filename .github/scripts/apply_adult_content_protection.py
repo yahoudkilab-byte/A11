@@ -340,3 +340,232 @@ main_src = main_src.replace(
 (root / main).write_text(main_src, encoding='utf-8')
 
 print('Applied VPN adult filtering, removed Break Mode UI, and removed app-opening chooser UI.')
+
+# --- Session break: 50 minutes per uninterrupted screen-on session, then 30 minutes locked. ---
+models = 'app/src/main/java/com/agon/app/data/Models.kt'
+edit(models,
+     '    val strictSettingsProtection: Boolean = false,',
+     '    val strictSettingsProtection: Boolean = false,\n    val sessionBreakEnabled: Boolean = true,')
+
+coinbank = 'app/src/main/java/com/agon/app/data/CoinBank.kt'
+edit(coinbank,
+     '    fun setStrictSettingsProtection(enabled: Boolean): Boolean =\n        tx { it.copy(strictSettingsProtection = enabled) }',
+     '''    fun setStrictSettingsProtection(enabled: Boolean): Boolean =
+        tx { it.copy(strictSettingsProtection = enabled) }
+
+    fun setSessionBreakEnabled(enabled: Boolean): Boolean =
+        tx { it.copy(sessionBreakEnabled = enabled) }
+
+    fun purchaseDisableSessionBreak(): Boolean = tx { s ->
+        if (!s.sessionBreakEnabled) return@tx null
+        val paid = debit(s, 5000, System.currentTimeMillis()) ?: return@tx null
+        paid.copy(sessionBreakEnabled = false)
+            .log(-5000, "Session break disabled", "Paid 5000 Coins to disable the 50-minute session break")
+    }''')
+
+# Repair the app-launch fallback: only insufficient balance blocks launching.
+main = 'app/src/main/java/com/agon/app/MainActivity.kt'
+mp = root / main
+ms = mp.read_text(encoding='utf-8')
+ms = ms.replace(
+    'else -> Toast.makeText(ctx, "Insufficient Coins", Toast.LENGTH_SHORT).show()',
+    'StartResult.INSUFFICIENT -> Toast.makeText(ctx, "Insufficient Coins", Toast.LENGTH_SHORT).show()\n                                StartResult.INVALID -> if (!AppCatalog.launch(ctx, app.pkg)) Toast.makeText(ctx, "Could not open \${app.label}", Toast.LENGTH_SHORT).show()'
+)
+mp.write_text(ms, encoding='utf-8')
+
+# Add Guard control; disabling is a confirmed 5000-Coins purchase.
+settings = 'app/src/main/java/com/agon/app/ui/screens/SettingsScreen.kt'
+session_card = '''            item {
+                SectionLabel("Session Break · 50 / 30 minutes", Modifier.padding(start = 20.dp, top = 16.dp))
+                LuxCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp), padding = PaddingValues(14.dp)) {
+                    Text("Phone session rest", color = Ivory, fontWeight = FontWeight.SemiBold)
+                    Text("After 50 continuous minutes of phone use, MEFERES opens a 30-minute rest timer. Works in Work and Entertainment modes; automatically ignored in Kids mode.", color = Muted, fontSize = 12.sp)
+                    Text(if (currentState.sessionBreakEnabled) "Status: Enabled" else "Status: Disabled", color = if (currentState.sessionBreakEnabled) Emerald else Muted, fontSize = 12.sp)
+                    TextButton(onClick = {
+                        if (currentState.sessionBreakEnabled) {
+                            if (CoinBank.purchaseDisableSessionBreak()) notify("Session Break disabled · 5000 Coins paid")
+                            else notify("Insufficient Coins · 5000 Coins required")
+                        } else {
+                            if (CoinBank.setSessionBreakEnabled(true)) notify("Session Break enabled")
+                            else notify("Could not enable Session Break")
+                        }
+                    }) {
+                        Text(if (currentState.sessionBreakEnabled) "Disable · 5000 Coins" else "Enable · Free", color = if (currentState.sessionBreakEnabled) Ruby else Gold)
+                    }
+                }
+            }
+'''
+edit(settings,
+     '            item {\n                SectionLabel("Adult Content Protection", Modifier.padding(start = 20.dp, top = 16.dp))',
+     session_card + '            item {\n                SectionLabel("Adult Content Protection", Modifier.padding(start = 20.dp, top = 16.dp))')
+
+manifest = 'app/src/main/AndroidManifest.xml'
+edit(manifest,
+     '        <service\n            android:name=".enforcement.AdultContentVpnService"',
+     '''        <receiver android:name=".enforcement.SessionBreakReceiver" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.SCREEN_OFF" /></intent-filter>
+        </receiver>
+
+        <activity
+            android:name=".enforcement.SessionBreakActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true" />
+
+        <service
+            android:name=".enforcement.AdultContentVpnService"''')
+
+service_rel = 'app/src/main/java/com/agon/app/enforcement/MeferesAccessibilityService.kt'
+service_path = root / service_rel
+service_src = service_path.read_text(encoding='utf-8')
+needle = '        if (isActivity) Enforcer.onForegroundActivity(pkg)'
+if needle not in service_src:
+    raise SystemExit('Could not find foreground activity callback for session-break monitor')
+service_src = service_src.replace(
+    needle,
+    '''        if (isActivity) {
+            Enforcer.onForegroundActivity(pkg)
+            SessionBreakMonitor.onForeground(this, pkg)
+        }''',
+    1
+)
+service_path.write_text(service_src, encoding='utf-8')
+
+monitor = r'''package com.agon.app.enforcement
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.SystemClock
+import com.agon.app.data.CoinBank
+
+object SessionBreakMonitor {
+    private const val PREFS = "meferes_session_break"
+    private const val START = "session_start_elapsed"
+    private const val LAST = "session_last_seen_elapsed"
+    private const val BREAK_END = "session_break_end_wall"
+
+    fun onScreenOff(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove(START).remove(LAST).apply()
+    }
+
+    fun onForeground(context: Context, foregroundPackage: String) {
+        val state = CoinBank.state.value
+        val mode = state.activeMode.toString().uppercase()
+        if (!state.sessionBreakEnabled || mode.contains("KID") || mode.contains("CHILD")) return
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val nowWall = System.currentTimeMillis()
+        val breakEnd = prefs.getLong(BREAK_END, 0L)
+
+        if (breakEnd > nowWall) {
+            if (foregroundPackage != context.packageName) {
+                Enforcer.goHome(context)
+                context.startActivity(Intent(context, SessionBreakActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            }
+            return
+        } else if (breakEnd != 0L) {
+            prefs.edit().remove(BREAK_END).remove(START).remove(LAST).apply()
+        }
+
+        val last = prefs.getLong(LAST, 0L)
+        var start = prefs.getLong(START, 0L)
+        if (start == 0L || last == 0L || nowElapsed - last > 90_000L) {
+            start = nowElapsed
+            prefs.edit().putLong(START, start).apply()
+        }
+        prefs.edit().putLong(LAST, nowElapsed).apply()
+
+        if (nowElapsed - start >= 50L * 60L * 1000L) {
+            prefs.edit().putLong(BREAK_END, nowWall + 30L * 60L * 1000L).apply()
+            context.startActivity(Intent(context, SessionBreakActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        }
+    }
+
+    fun remainingMillis(context: Context): Long =
+        (context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(BREAK_END, 0L)
+            - System.currentTimeMillis()).coerceAtLeast(0L)
+}
+
+class SessionBreakReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SCREEN_OFF) SessionBreakMonitor.onScreenOff(context)
+    }
+}
+'''
+(root / 'app/src/main/java/com/agon/app/enforcement/SessionBreakMonitor.kt').write_text(monitor, encoding='utf-8')
+
+activity = r'''package com.agon.app.enforcement
+
+import android.app.Activity
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.agon.app.data.CoinBank
+import java.util.Locale
+
+class SessionBreakActivity : Activity() {
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var countdown: TextView
+    private val tick = object : Runnable {
+        override fun run() {
+            if (isFinishing) return
+            val remaining = SessionBreakMonitor.remainingMillis(this@SessionBreakActivity)
+            if (remaining <= 0L) { finish(); return }
+            val totalSeconds = (remaining + 999L) / 1000L
+            countdown.text = String.format(Locale.getDefault(), "%02d:%02d:%02d",
+                totalSeconds / 3600L, (totalSeconds / 60L) % 60L, totalSeconds % 60L)
+            handler.postDelayed(this, 1000L)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        CoinBank.init(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(48, 48, 48, 48)
+            setBackgroundColor(android.graphics.Color.rgb(12, 16, 24))
+        }
+        root.addView(TextView(this).apply {
+            text = "MEFERES · REST TIME"
+            textSize = 23f
+            setTextColor(android.graphics.Color.WHITE)
+            gravity = Gravity.CENTER
+        })
+        root.addView(TextView(this).apply {
+            text = "Your phone session exceeded 50 minutes.\nTake a 30-minute break."
+            textSize = 16f
+            setTextColor(android.graphics.Color.LTGRAY)
+            gravity = Gravity.CENTER
+            setPadding(0, 24, 0, 24)
+        })
+        countdown = TextView(this).apply {
+            textSize = 42f
+            setTextColor(android.graphics.Color.rgb(255, 190, 70))
+            gravity = Gravity.CENTER
+        }
+        root.addView(countdown)
+        setContentView(root)
+        tick.run()
+    }
+
+    override fun onResume() { super.onResume(); if (::countdown.isInitialized) tick.run() }
+    override fun onDestroy() { handler.removeCallbacksAndMessages(null); super.onDestroy() }
+    @Deprecated("Back is disabled during the mandatory rest")
+    override fun onBackPressed() { }
+}
+'''
+(root / 'app/src/main/java/com/agon/app/enforcement/SessionBreakActivity.kt').write_text(activity, encoding='utf-8')
+print('Session Break and app-launch fallback changes applied.')
