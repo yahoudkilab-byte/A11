@@ -2,6 +2,9 @@ name: Export Android source for inspection
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
 
 permissions:
   contents: read
