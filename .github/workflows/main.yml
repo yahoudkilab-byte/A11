@@ -143,13 +143,6 @@ jobs:
           DIR="${{ steps.project.outputs.dir }}"
           python "$GITHUB_WORKSPACE/.github/scripts/apply_strict_settings_protection.py" "$DIR"
 
-      - name: Apply Adult Content Protection
-        shell: bash
-        run: |
-          set -euo pipefail
-          DIR="${{ steps.project.outputs.dir }}"
-          python "$GITHUB_WORKSPACE/.github/scripts/apply_adult_content_protection.py" "$DIR"
-
       - name: Fix Apps drawer and transparent floating timer
         shell: bash
         run: |
@@ -167,6 +160,13 @@ jobs:
           cd "$DIR"
           git apply --recount "$GITHUB_WORKSPACE/.github/patches/coins-auto-open.patch"
           echo "Direct app opening with positive balance applied"
+
+      - name: Apply Adult VPN Protection and UI Cleanup
+        shell: bash
+        run: |
+          set -euo pipefail
+          DIR="${{ steps.project.outputs.dir }}"
+          python "$GITHUB_WORKSPACE/.github/scripts/apply_adult_content_protection.py" "$DIR"
 
       # 6. Detect Gradle version
       - name: Detect Gradle version
