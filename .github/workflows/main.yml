@@ -128,6 +128,14 @@ jobs:
           find "$DIR/app/src/main" -type f | grep -Ei 'Guard|Settings|DeviceOwner|CoinBank|Models|Manifest' | sort || true
           echo "=== GUARD / SECURITY REFERENCES ==="
           grep -R -n -E 'fun Guard|GuardScreen|DeviceOwner|securityMode|AdminReceiver|DeviceAdminReceiver|setUninstallBlocked' "$DIR/app/src/main" --include='*.kt' --include='*.xml' | head -240 || true
+          echo "=== DEVICE OWNER SOURCE ==="
+          sed -n '1,180p' "$DIR/app/src/main/java/com/agon/app/enforcement/DeviceOwner.kt"
+          echo "=== GUARD SERVICE SOURCE ==="
+          sed -n '1,240p' "$DIR/app/src/main/java/com/agon/app/enforcement/GuardService.kt"
+          echo "=== SETTINGS SCREEN HEADER + GUARD CARDS ==="
+          sed -n '1,410p' "$DIR/app/src/main/java/com/agon/app/ui/screens/SettingsScreen.kt"
+          echo "=== MANIFEST ADMIN / ACCESSIBILITY ==="
+          sed -n '80,145p' "$DIR/app/src/main/AndroidManifest.xml"
 
       # 6. Apply maintained source patch
       - name: Apply uninstall Coins feature
