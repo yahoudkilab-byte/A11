@@ -1,0 +1,54 @@
+name: Export Android source for inspection
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract project archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p extracted
+          ZIP="$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)"
+          if [ -z "$ZIP" ]; then
+            echo "No project ZIP found at repository root"
+            exit 1
+          fi
+          unzip -oq "$ZIP" -d extracted
+
+      - name: Locate Android project
+        id: project
+        shell: bash
+        run: |
+          set -euo pipefail
+          SETTINGS="$(find extracted -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
+          if [ -z "$SETTINGS" ]; then
+            echo "Android settings.gradle file not found in archive"
+            find extracted -maxdepth 5 -type f | head -200
+            exit 1
+          fi
+          DIR="$(dirname "$SETTINGS")"
+          if [ ! -f "$DIR/build.gradle" ] && [ ! -f "$DIR/build.gradle.kts" ]; then
+            echo "Root build.gradle file not found beside settings file"
+            exit 1
+          fi
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+          echo "Found Android project at: $DIR"
+
+      - name: Upload extracted Android project
+        uses: actions/upload-artifact@v4
+        with:
+          name: Meferes-Android-Source
+          path: ${{ steps.project.outputs.dir }}/
+          if-no-files-found: error
+          retention-days: 3
