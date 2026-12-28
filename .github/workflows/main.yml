@@ -118,6 +118,17 @@ jobs:
 
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
 
+      # Temporary source inspection for Guard protection implementation
+      - name: Inspect Guard and security source
+        shell: bash
+        run: |
+          set -euo pipefail
+          DIR="${{ steps.project.outputs.dir }}"
+          echo "=== SOURCE FILES ==="
+          find "$DIR/app/src/main" -type f | grep -Ei 'Guard|Settings|DeviceOwner|CoinBank|Models|Manifest' | sort || true
+          echo "=== GUARD / SECURITY REFERENCES ==="
+          grep -R -n -E 'fun Guard|GuardScreen|DeviceOwner|securityMode|AdminReceiver|DeviceAdminReceiver|setUninstallBlocked' "$DIR/app/src/main" --include='*.kt' --include='*.xml' | head -240 || true
+
       # 6. Apply maintained source patch
       - name: Apply uninstall Coins feature
         shell: bash
@@ -143,7 +154,7 @@ jobs:
           set -euo pipefail
           DIR="${{ steps.project.outputs.dir }}"
           cd "$DIR"
-          git apply "$GITHUB_WORKSPACE/.github/patches/coins-auto-open.patch"
+          git apply --recount "$GITHUB_WORKSPACE/.github/patches/coins-auto-open.patch"
           echo "Direct app opening with positive balance applied"
 
       # 6. Detect Gradle version
