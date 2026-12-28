@@ -455,8 +455,11 @@ object SessionBreakMonitor {
     fun onForeground(context: Context, foregroundPackage: String) {
         val state = CoinBank.state.value
         val mode = state.activeMode.toString().uppercase()
-        if (!state.sessionBreakEnabled || mode.contains("KID") || mode.contains("CHILD")) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!state.sessionBreakEnabled || mode.contains("KID") || mode.contains("CHILD")) {
+            prefs.edit().remove(BREAK_END).remove(START).remove(LAST).apply()
+            return
+        }
         val nowElapsed = SystemClock.elapsedRealtime()
         val nowWall = System.currentTimeMillis()
         val breakEnd = prefs.getLong(BREAK_END, 0L)
@@ -474,7 +477,7 @@ object SessionBreakMonitor {
 
         val last = prefs.getLong(LAST, 0L)
         var start = prefs.getLong(START, 0L)
-        if (start == 0L || last == 0L || nowElapsed - last > 90_000L) {
+        if (start == 0L) {
             start = nowElapsed
             prefs.edit().putLong(START, start).apply()
         }
@@ -532,6 +535,7 @@ class SessionBreakActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         CoinBank.init(this)
+        if (CoinBank.state.value.activeMode.toString().uppercase().contains("KID")) { finish(); return }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -561,7 +565,11 @@ class SessionBreakActivity : Activity() {
         tick.run()
     }
 
-    override fun onResume() { super.onResume(); if (::countdown.isInitialized) tick.run() }
+    override fun onResume() {
+        super.onResume()
+        if (CoinBank.state.value.activeMode.toString().uppercase().contains("KID")) { finish(); return }
+        if (::countdown.isInitialized) tick.run()
+    }
     override fun onDestroy() { handler.removeCallbacksAndMessages(null); super.onDestroy() }
     @Deprecated("Back is disabled during the mandatory rest")
     override fun onBackPressed() { }
