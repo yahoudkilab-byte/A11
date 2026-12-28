@@ -1,0 +1,120 @@
+--- a/app/src/main/java/com/agon/app/ui/screens/AppDrawerScreen.kt
++++ b/app/src/main/java/com/agon/app/ui/screens/AppDrawerScreen.kt
+@@ -11,7 +11,7 @@
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
+ import androidx.compose.foundation.layout.width
+-import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.weight
+ import androidx.compose.foundation.layout.navigationBarsPadding
+ import androidx.compose.foundation.layout.padding
+ import androidx.compose.foundation.rememberScrollState
+@@ -41,6 +41,7 @@
+ import androidx.compose.material3.Text
+ import androidx.compose.material3.TextButton
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
+@@ -90,6 +91,9 @@
+     var showLayoutControls by rememberSaveable { mutableStateOf(false) }
+     var unlockDialog by remember { mutableStateOf(false) }
+     var unlockPin by remember { mutableStateOf("") }
++
++    // Refresh the package catalog whenever the drawer is opened with an empty cache.
++    LaunchedEffect(Unit) { if (apps.isEmpty() && !loading) onRetry() }
+     val selectedFolder = state.folders.firstOrNull { it.id == selectedFolderId }
+     val context = LocalContext.current
+     if (selectedFolderId != null && selectedFolder == null) selectedFolderId = null
+@@ -208,11 +212,11 @@
+             }
+             Spacer(Modifier.height(4.dp))
+             when {
+-                loading && apps.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Gold) }
+-                error != null && apps.isEmpty() -> Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
++                loading && apps.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Gold) }
++                error != null && apps.isEmpty() -> Column(Modifier.weight(1f).fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                     Text(error, color = Ruby); Spacer(Modifier.height(12.dp)); GoldButton("Retry", onRetry)
+                 }
+-                visible.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
++                visible.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                     val emptyText = when {
+                         query.isNotBlank() -> "No apps match “$query”"
+                         selectedFolder != null -> "No apps in ${selectedFolder.name}. Long-press an app in All apps and choose Add to folder."
+@@ -221,7 +225,7 @@
+                     Text(emptyText, color = Muted, fontSize = 14.sp, modifier = Modifier.padding(24.dp))
+                 }
+                 else -> LazyVerticalGrid(
+-                    GridCells.Fixed(state.appColumns.coerceIn(3, 8)), Modifier.fillMaxWidth().heightIn(max = (state.appRows.coerceIn(2, 10) * 112).dp).navigationBarsPadding(),
++                    GridCells.Fixed(state.appColumns.coerceIn(3, 8)), Modifier.weight(1f).fillMaxWidth().navigationBarsPadding(),
+                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                 ) {
+                     items(visible, key = { it.pkg }) { app ->
+--- a/app/src/main/java/com/agon/app/enforcement/CoinOverlay.kt
++++ b/app/src/main/java/com/agon/app/enforcement/CoinOverlay.kt
+@@ -4,7 +4,6 @@
+ import android.content.Context
+ import android.graphics.PixelFormat
+ import android.graphics.Typeface
+-import android.graphics.drawable.GradientDrawable
+ import android.view.Gravity
+ import android.view.MotionEvent
+ import android.view.WindowManager
+@@ -12,7 +11,7 @@
+ import com.agon.app.data.CoinBank
+ import kotlin.math.abs
+ 
+-/** Minimal, draggable real-time Coins pill drawn over the active app. */
++/** Minimal, draggable transparent Coins timer drawn over the active app. */
+ class CoinOverlay(private val ctx: Context, val type: Int) {
+     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+     private var view: TextView? = null
+@@ -24,8 +23,7 @@
+         if (view == null) create()
+         view?.let {
+             if (it.text != text) it.text = text
+-            (it.background as? GradientDrawable)?.colors =
+-                if (warn) intArrayOf(0xFFF08A6C.toInt(), 0xFFC0392B.toInt()) else intArrayOf(0xFFF4DE96.toInt(), 0xFFD4AF37.toInt(), 0xFFB87333.toInt())
++            it.setTextColor(if (warn) 0xFFFF8A80.toInt() else 0xFFF7F4EC.toInt())
+         }
+     }
+ 
+@@ -38,17 +36,15 @@
+     private fun create() {
+         val d = ctx.resources.displayMetrics.density
+         val tv = TextView(ctx).apply {
+-            setTextColor(0xFF120D05.toInt())
++            setTextColor(0xFFF7F4EC.toInt())
+             textSize = 12.5f
+             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+-            letterSpacing = 0.04f
+-            setPadding((14 * d).toInt(), (7 * d).toInt(), (14 * d).toInt(), (7 * d).toInt())
+-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+-                intArrayOf(0xFFF4DE96.toInt(), 0xFFD4AF37.toInt(), 0xFFB87333.toInt())).apply {
+-                cornerRadius = 100 * d
+-                setStroke((1 * d).toInt(), 0x88FFF3C4.toInt())
+-            }
+-            elevation = 8 * d
++            letterSpacing = 0.03f
++            alpha = 0.78f
++            setPadding((8 * d).toInt(), (4 * d).toInt(), (8 * d).toInt(), (4 * d).toInt())
++            // Fully transparent floating timer: no pill, border, or opaque background.
++            background = null
++            elevation = 0f
+         }
+         val st = CoinBank.state.value
+         val p = WindowManager.LayoutParams(
+--- a/app/src/main/java/com/agon/app/enforcement/Enforcer.kt
++++ b/app/src/main/java/com/agon/app/enforcement/Enforcer.kt
+@@ -248,8 +248,8 @@
+         val rem = remainingMs(s, bal).coerceAtLeast(0)
+         val sec = rem / 1000
+         val time = if (sec >= 3600) "%d:%02d:%02d".format(sec / 3600, (sec / 60) % 60, sec % 60) else "%02d:%02d".format(sec / 60, sec % 60)
+-        val mode = if (s.mode == SessionMode.FREE) "FREE" else "RESERVED"
+-        overlay?.show("◉ $bal  ·  $time  ·  $mode", rem < 60_000)
++        // Keep the floating timer minimal: display balance and time only.
++        overlay?.show("◉ $bal  ·  $time", rem < 60_000)
+     }
+ 
+     private fun hideOverlay() { overlay?.hide() }
