@@ -644,15 +644,19 @@ edit(monitor_rel,
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val start = prefs.getLong(BREAK_START, 0L)
         if (start == 0L) return 0
-        val elapsed = (System.currentTimeMillis() - start).coerceIn(0L, 30L * 60L * 1000L)
-        return ((elapsed * 100L) / (30L * 60L * 1000L)).toInt()
+        val mode = CoinBank.state.value.activeMode.toString().uppercase()
+        val breakMinutes = if (mode.contains("WORK")) 5L else 30L
+        val elapsed = (System.currentTimeMillis() - start).coerceIn(0L, breakMinutes * 60L * 1000L)
+        return ((elapsed * 100L) / (breakMinutes * 60L * 1000L)).toInt()
     }''',
 '''    fun elapsedPercent(context: Context): Int {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val start = prefs.getLong(BREAK_START, 0L)
         if (start == 0L) return 0
-        val elapsed = (System.currentTimeMillis() - start).coerceIn(0L, 30L * 60L * 1000L)
-        return ((elapsed * 100L) / (30L * 60L * 1000L)).toInt()
+        val mode = CoinBank.state.value.activeMode.toString().uppercase()
+        val breakMinutes = if (mode.contains("WORK")) 5L else 30L
+        val elapsed = (System.currentTimeMillis() - start).coerceIn(0L, breakMinutes * 60L * 1000L)
+        return ((elapsed * 100L) / (breakMinutes * 60L * 1000L)).toInt()
     }
 
     fun sessionElapsedPercent(context: Context): Int {
