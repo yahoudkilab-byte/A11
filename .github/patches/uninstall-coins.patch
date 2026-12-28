@@ -1,0 +1,118 @@
+diff --git a/app/src/main/java/com/agon/app/data/CoinBank.kt b/app/src/main/java/com/agon/app/data/CoinBank.kt
+index aefc068..bb92541 100644
+--- a/app/src/main/java/com/agon/app/data/CoinBank.kt
++++ b/app/src/main/java/com/agon/app/data/CoinBank.kt
+@@ -164,6 +164,21 @@ object CoinBank {
+ 
+ 
+     // ---------------- focus mode, launcher profiles and layout ----------------
++    /** Charges once for releasing the Device Owner uninstall block. */
++    fun purchaseUninstallRelease(): Boolean = tx { s ->
++        if (s.uninstallUnlockPurchased) return@tx null
++        val paid = debit(s, 2000, System.currentTimeMillis()) ?: return@tx null
++        paid.copy(uninstallUnlockPurchased = true)
++            .log(-2000, "Launcher uninstall release", "Paid 2000 Coins to allow MEFERES uninstall")
++    }
++
++    /** Reverses the purchase if Android rejects the policy change. */
++    fun rollbackUninstallRelease(): Boolean = tx { s ->
++        if (!s.uninstallUnlockPurchased) return@tx null
++        s.copy(permanent = s.permanent + 2000, uninstallUnlockPurchased = false)
++            .log(2000, "Uninstall release refund", "Refunded because Android could not release uninstall block")
++    }
++
+     fun setSecurityMode(enabled: Boolean): Boolean = tx { it.copy(securityMode = enabled) }
+     fun setLanguage(code: String): Boolean = if (code !in setOf("en", "ar")) false else tx { it.copy(languageCode = code) }
+ 
+diff --git a/app/src/main/java/com/agon/app/data/Models.kt b/app/src/main/java/com/agon/app/data/Models.kt
+index cff35ec..db0f42b 100644
+--- a/app/src/main/java/com/agon/app/data/Models.kt
++++ b/app/src/main/java/com/agon/app/data/Models.kt
+@@ -132,6 +132,7 @@ data class AppState(
+     val focusDurationMinutes: Int = 25,
+     val focusAwardedBlocks: Int = 0,
+     val securityMode: Boolean = false,
++    val uninstallUnlockPurchased: Boolean = false,
+     val breakEnabled: Boolean = false,
+     val languageCode: String = "en",
+ )
+diff --git a/app/src/main/java/com/agon/app/enforcement/DeviceOwner.kt b/app/src/main/java/com/agon/app/enforcement/DeviceOwner.kt
+index 91b7ede..c837f39 100644
+--- a/app/src/main/java/com/agon/app/enforcement/DeviceOwner.kt
++++ b/app/src/main/java/com/agon/app/enforcement/DeviceOwner.kt
+@@ -9,6 +9,7 @@ import android.content.IntentFilter
+ import android.os.Build
+ import android.os.UserManager
+ import com.agon.app.MainActivity
++import com.agon.app.data.CoinBank
+ 
+ class AdminReceiver : DeviceAdminReceiver()
+ 
+@@ -29,7 +30,9 @@ object DeviceOwner {
+         if (!isOwner(ctx)) return emptyList()
+         val d = dpm(ctx); val a = admin(ctx); val applied = mutableListOf<String>()
+         fun attempt(name: String, f: () -> Unit) { try { f(); applied += name } catch (_: Throwable) { } }
+-        attempt("Launcher uninstall blocked") { d.setUninstallBlocked(a, ctx.packageName, true) }
++        if (!CoinBank.state.value.uninstallUnlockPurchased) {
++            attempt("Launcher uninstall blocked") { d.setUninstallBlocked(a, ctx.packageName, true) }
++        }
+         attempt("Pinned as persistent Home") {
+             val filter = IntentFilter(Intent.ACTION_MAIN).apply {
+                 addCategory(Intent.CATEGORY_HOME); addCategory(Intent.CATEGORY_DEFAULT)
+@@ -44,6 +47,22 @@ object DeviceOwner {
+         return applied
+     }
+ 
++    /** Charges 2000 Coins, then releases the package uninstall block. */
++    fun purchaseUninstallRelease(ctx: Context): String {
++        if (!isOwner(ctx)) return "Device Owner is not active; no Coins were charged"
++        if (CoinBank.state.value.uninstallUnlockPurchased) return "Uninstall release already purchased"
++        if (!CoinBank.purchaseUninstallRelease()) return "Insufficient Coins (2000 required)"
++        val released = try {
++            dpm(ctx).setUninstallBlocked(admin(ctx), ctx.packageName, false)
++            true
++        } catch (_: Throwable) { false }
++        if (!released) {
++            CoinBank.rollbackUninstallRelease()
++            return "Android could not release the uninstall block; 2000 Coins were refunded"
++        }
++        return "2000 Coins paid. MEFERES can now be uninstalled from Android Settings"
++    }
++
+     fun lockScreen(ctx: Context): Boolean = try {
+         val d = dpm(ctx)
+         if (d.isAdminActive(admin(ctx))) { d.lockNow(); true } else false
+diff --git a/app/src/main/java/com/agon/app/ui/screens/SettingsScreen.kt b/app/src/main/java/com/agon/app/ui/screens/SettingsScreen.kt
+index a5eb0bc..1a790b8 100644
+--- a/app/src/main/java/com/agon/app/ui/screens/SettingsScreen.kt
++++ b/app/src/main/java/com/agon/app/ui/screens/SettingsScreen.kt
+@@ -372,6 +372,29 @@ fun SettingsScreen(onBack: () -> Unit, notify: (String) -> Unit) {
+                     }
+                 }
+             }
++            item {
++                SectionLabel("Launcher uninstall · 2000 Coins", Modifier.padding(start = 20.dp, top = 16.dp))
++                LuxCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp), padding = PaddingValues(14.dp)) {
++                    Text("Pay 2000 Coins to allow MEFERES to be uninstalled", color = Ivory, fontWeight = FontWeight.SemiBold)
++                    Text(
++                        when {
++                            !isOwner -> "Device Owner protection is not active on this device. The uninstall lock is not enabled, and this purchase is unavailable. No Coins will be charged."
++                            currentState.uninstallUnlockPurchased -> "The release has already been purchased. The launcher uninstall block will remain disabled."
++                            else -> "When Device Owner protection is active, paying 2000 Coins releases Android's uninstall block so you can remove MEFERES from system Settings. This is an opt-in purchase button; Android does not notify the app reliably when someone attempts to uninstall it."
++                        },
++                        color = Muted, fontSize = 12.sp
++                    )
++                    if (isOwner && !currentState.uninstallUnlockPurchased) {
++                        Text("Current balance: ${CoinBank.balance(currentState)} Coins", color = GoldLight, fontSize = 12.sp)
++                        TextButton(onClick = { notify(DeviceOwner.purchaseUninstallRelease(ctx)) }) {
++                            Text("Pay 2000 Coins · Allow uninstall", color = Gold)
++                        }
++                    }
++                    if (currentState.uninstallUnlockPurchased) {
++                        Text("Uninstall permission released", color = Emerald, fontSize = 12.sp)
++                    }
++                }
++            }
+             item {
+                 SectionLabel("Coin rules (hardcoded)", Modifier.padding(start = 20.dp, top = 16.dp))
+                 LuxCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
