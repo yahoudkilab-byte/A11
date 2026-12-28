@@ -34,6 +34,17 @@ edit(
     }'''
 )
 
+# Ensure the receiver callback can update the Coins-backed app state.
+device_owner_path = root / "app/src/main/java/com/agon/app/enforcement/DeviceOwner.kt"
+device_owner_source = device_owner_path.read_text(encoding="utf-8")
+if "import com.agon.app.data.CoinBank" not in device_owner_source:
+    device_owner_source = device_owner_source.replace(
+        "import com.agon.app.MainActivity\\n",
+        "import com.agon.app.MainActivity\\nimport com.agon.app.data.CoinBank\\n",
+        1
+    )
+    device_owner_path.write_text(device_owner_source, encoding="utf-8")
+
 # If Device Admin is actually turned off during the paid temporary window, retire this guard.
 edit(
     "app/src/main/java/com/agon/app/enforcement/DeviceOwner.kt",
