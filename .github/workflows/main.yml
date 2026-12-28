@@ -118,6 +118,14 @@ jobs:
 
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
 
+      - name: Export extracted source for requested edits
+        uses: actions/upload-artifact@v4
+        with:
+          name: Meferes-Android-Source
+          path: ${{ steps.project.outputs.dir }}/
+          if-no-files-found: error
+          retention-days: 3
+
       # 6. Apply maintained source patch
       - name: Apply uninstall Coins feature
         shell: bash
