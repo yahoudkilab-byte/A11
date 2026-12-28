@@ -369,7 +369,7 @@ mp = root / main
 ms = mp.read_text(encoding='utf-8')
 ms = ms.replace(
     'else -> Toast.makeText(ctx, "Insufficient Coins", Toast.LENGTH_SHORT).show()',
-    'StartResult.INSUFFICIENT -> Toast.makeText(ctx, "Insufficient Coins", Toast.LENGTH_SHORT).show()\n                                StartResult.INVALID -> if (!AppCatalog.launch(ctx, app.pkg)) Toast.makeText(ctx, "Could not open \${app.label}", Toast.LENGTH_SHORT).show()'
+    'StartResult.INSUFFICIENT -> Toast.makeText(ctx, "Insufficient Coins", Toast.LENGTH_SHORT).show()\n                                StartResult.INVALID -> if (!AppCatalog.launch(ctx, app.pkg)) Toast.makeText(ctx, "Could not open ${app.label}", Toast.LENGTH_SHORT).show()'
 )
 mp.write_text(ms, encoding='utf-8')
 
