@@ -128,6 +128,15 @@ jobs:
           git apply "$GITHUB_WORKSPACE/.github/patches/uninstall-coins.patch"
           echo "2000 Coins uninstall release feature applied"
 
+      - name: Fix Apps drawer and transparent floating timer
+        shell: bash
+        run: |
+          set -euo pipefail
+          DIR="${{ steps.project.outputs.dir }}"
+          cd "$DIR"
+          git apply "$GITHUB_WORKSPACE/.github/patches/apps-drawer-transparent-timer.patch"
+          echo "Apps drawer and transparent timer changes applied"
+
       # 6. Detect Gradle version
       - name: Detect Gradle version
         id: gradle
