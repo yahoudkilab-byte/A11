@@ -680,6 +680,10 @@ object SessionBreakIndicator {
             if (!attached) return
             if (SessionBreakMonitor.isBreakActive(ctx)) { hide(); return }
             val percent = SessionBreakMonitor.sessionElapsedPercent(ctx)
+            if (percent >= 100) {
+                SessionBreakMonitor.onForeground(ctx, ctx.packageName)
+                if (SessionBreakMonitor.isBreakActive(ctx)) { hide(); return }
+            }
             val startField = ctx.getSharedPreferences("meferes_session_break", 0)
                 .getLong("session_start_elapsed", 0L)
             if (startField == 0L) { hide(); return }
