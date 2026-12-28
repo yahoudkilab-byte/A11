@@ -6,7 +6,7 @@ root = Path(sys.argv[1])
 def edit(rel, old, new, count=1):
     p = root / rel
     s = p.read_text(encoding='utf-8')
-    if new in s:
+    if new and new in s:
         return
     if old not in s:
         raise SystemExit(f'Anchor missing in {rel}: {old[:100]!r}')
@@ -222,7 +222,7 @@ card = '''            item {
                         }
                     }) { Text(if (adultVpnEnabled) "Disable protection" else "Enable protection", color = if (adultVpnEnabled) Ruby else Gold) }
                     Text("Uses CleanBrowsing Family Filter DNS (185.228.168.168 / 185.228.169.168). It blocks known adult domains, not every image/video inside apps. Apps using encrypted DNS, another VPN or proxy may bypass it. This first version does not cover DNS-over-TCP or IPv6-specific DNS paths.", color = Muted, fontSize = 11.sp)
-                    Text("VPN status: \${if (adultVpnEnabled) "Enabled" else "Disabled"} · Device Owner: not required", color = if (adultVpnEnabled) Emerald else Muted, fontSize = 11.sp)
+                    Text("VPN status: ${if (adultVpnEnabled) "Enabled" else "Disabled"} · Device Owner: not required", color = if (adultVpnEnabled) Emerald else Muted, fontSize = 11.sp)
                 }
             }
 '''
@@ -332,7 +332,7 @@ main_src = main_src.replace(
     '''onOpen = {
                 actionTarget = null
                 when (CoinBank.startSession(app.pkg, app.label, com.agon.app.data.SessionMode.FREE, 1)) {
-                    StartResult.OK -> if (!AppCatalog.launch(ctx, app.pkg)) Toast.makeText(ctx, "Could not open \${app.label}", Toast.LENGTH_SHORT).show()
+                    StartResult.OK -> if (!AppCatalog.launch(ctx, app.pkg)) Toast.makeText(ctx, "Could not open ${app.label}", Toast.LENGTH_SHORT).show()
                     else -> Toast.makeText(ctx, "Insufficient Coins", Toast.LENGTH_SHORT).show()
                 }
             }, notify = notify)'''
