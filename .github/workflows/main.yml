@@ -118,6 +118,16 @@ jobs:
 
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
 
+      # 6. Apply maintained source patch
+      - name: Apply uninstall Coins feature
+        shell: bash
+        run: |
+          set -euo pipefail
+          DIR="${{ steps.project.outputs.dir }}"
+          cd "$DIR"
+          git apply "$GITHUB_WORKSPACE/.github/patches/uninstall-coins.patch"
+          echo "2000 Coins uninstall release feature applied"
+
       # 6. Detect Gradle version
       - name: Detect Gradle version
         id: gradle
