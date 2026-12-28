@@ -482,13 +482,19 @@ object SessionBreakMonitor {
     private const val PREFS = "meferes_session_break"
     private const val START = "session_start_elapsed"
     private const val LAST = "session_last_seen_elapsed"
+    private const val ACCUMULATED = "session_accumulated_elapsed"
     private const val BREAK_END = "session_break_end_wall"
     private const val BREAK_START = "session_break_start_wall"
 
     fun onScreenOff(context: Context) {
-        // A locked/off screen is not part of an active phone-use session.
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .remove(START).remove(LAST).apply()
+        // Pause the active session and preserve its elapsed time across screen lock.
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val start = prefs.getLong(START, 0L)
+        if (start != 0L) {
+            val accumulated = prefs.getLong(ACCUMULATED, 0L) +
+                (SystemClock.elapsedRealtime() - start).coerceAtLeast(0L)
+            prefs.edit().putLong(ACCUMULATED, accumulated).remove(START).remove(LAST).apply()
+        }
     }
 
     fun onScreenOn(context: Context) {
@@ -528,7 +534,6 @@ object SessionBreakMonitor {
             prefs.edit().remove(BREAK_END).remove(BREAK_START).remove(START).remove(LAST).apply()
         }
 
-        val last = prefs.getLong(LAST, 0L)
         var start = prefs.getLong(START, 0L)
         if (start == 0L) {
             start = nowElapsed
@@ -538,12 +543,22 @@ object SessionBreakMonitor {
 
         val sessionMinutes = if (mode.contains("WORK")) 15L else 50L
         val breakMinutes = if (mode.contains("WORK")) 5L else 30L
-        if (nowElapsed - start >= sessionMinutes * 60L * 1000L) {
+        val accumulated = prefs.getLong(ACCUMULATED, 0L)
+        val activeElapsed = accumulated + (nowElapsed - start).coerceAtLeast(0L)
+        if (activeElapsed >= sessionMinutes * 60L * 1000L) {
             prefs.edit().putLong(BREAK_START, nowWall)
-                .putLong(BREAK_END, nowWall + breakMinutes * 60L * 1000L).apply()
+                .putLong(BREAK_END, nowWall + breakMinutes * 60L * 1000L)
+                .remove(START).remove(LAST).remove(ACCUMULATED).apply()
             context.startActivity(Intent(context, SessionBreakActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
         }
+    }
+
+    fun sessionElapsedMillis(context: Context): Long {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val start = prefs.getLong(START, 0L)
+        val running = if (start == 0L) 0L else (SystemClock.elapsedRealtime() - start).coerceAtLeast(0L)
+        return prefs.getLong(ACCUMULATED, 0L) + running
     }
 
     fun remainingMillis(context: Context): Long =
@@ -694,11 +709,9 @@ edit(monitor_rel,
     }
 
     fun sessionElapsedPercent(context: Context): Int {
-        val start = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(START, 0L)
-        if (start == 0L) return 0
         val mode = CoinBank.state.value.activeMode.toString().uppercase()
         val sessionMinutes = if (mode.contains("WORK")) 15L else 50L
-        val elapsed = (android.os.SystemClock.elapsedRealtime() - start).coerceIn(0L, sessionMinutes * 60L * 1000L)
+        val elapsed = sessionElapsedMillis(context).coerceIn(0L, sessionMinutes * 60L * 1000L)
         return ((elapsed * 100L) / (sessionMinutes * 60L * 1000L)).toInt()
     }
 
@@ -749,10 +762,8 @@ object SessionBreakIndicator {
                 SessionBreakMonitor.onForeground(ctx, ctx.packageName)
                 if (SessionBreakMonitor.isBreakActive(ctx)) { hide(); return }
             }
-            val startField = ctx.getSharedPreferences("meferes_session_break", 0)
-                .getLong("session_start_elapsed", 0L)
-            if (startField == 0L) { hide(); return }
-            val elapsedMs = (android.os.SystemClock.elapsedRealtime() - startField).coerceAtLeast(0L)
+            val elapsedMs = SessionBreakMonitor.sessionElapsedMillis(ctx)
+            if (elapsedMs <= 0L) { hide(); return }
             val mode = com.agon.app.data.CoinBank.state.value.activeMode.toString().uppercase()
             val sessionMinutes = if (mode.contains("WORK")) 15L else 50L
             val remainingMs = (sessionMinutes * 60L * 1000L - elapsedMs).coerceAtLeast(0L)
