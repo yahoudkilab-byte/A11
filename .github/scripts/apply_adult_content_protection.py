@@ -610,3 +610,178 @@ class SessionBreakActivity : Activity() {
 '''
 (root / 'app/src/main/java/com/agon/app/enforcement/SessionBreakActivity.kt').write_text(activity, encoding='utf-8')
 print('Session Break and app-launch fallback changes applied.')
+
+
+# --- Home-screen session hourglass indicator, positioned near the battery area. ---
+monitor_rel = 'app/src/main/java/com/agon/app/enforcement/SessionBreakMonitor.kt'
+edit(monitor_rel,
+'''    fun elapsedPercent(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val start = prefs.getLong(BREAK_START, 0L)
+        if (start == 0L) return 0
+        val elapsed = (System.currentTimeMillis() - start).coerceIn(0L, 30L * 60L * 1000L)
+        return ((elapsed * 100L) / (30L * 60L * 1000L)).toInt()
+    }''',
+'''    fun elapsedPercent(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val start = prefs.getLong(BREAK_START, 0L)
+        if (start == 0L) return 0
+        val elapsed = (System.currentTimeMillis() - start).coerceIn(0L, 30L * 60L * 1000L)
+        return ((elapsed * 100L) / (30L * 60L * 1000L)).toInt()
+    }
+
+    fun sessionElapsedPercent(context: Context): Int {
+        val start = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(START, 0L)
+        if (start == 0L) return 0
+        val elapsed = (android.os.SystemClock.elapsedRealtime() - start).coerceIn(0L, 50L * 60L * 1000L)
+        return ((elapsed * 100L) / (50L * 60L * 1000L)).toInt()
+    }
+
+    fun isBreakActive(context: Context): Boolean = remainingMillis(context) > 0L''')
+service_rel = 'app/src/main/java/com/agon/app/enforcement/MeferesAccessibilityService.kt'
+sp = root / service_rel
+ss = sp.read_text(encoding='utf-8')
+call = '            SessionBreakMonitor.onForeground(this, pkg)'
+if call not in ss:
+    raise SystemExit('SessionBreakMonitor callback anchor missing for hourglass indicator')
+ss = ss.replace(call, call + '\n            SessionBreakIndicator.update(this, pkg == packageName)', 1)
+sp.write_text(ss, encoding='utf-8')
+
+indicator = r'''package com.agon.app.enforcement
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import java.util.Locale
+
+/** Small hourglass + progress strip shown only over the MEFERES home screen. */
+object SessionBreakIndicator {
+    private var windowManager: WindowManager? = null
+    private var root: LinearLayout? = null
+    private var percentText: TextView? = null
+    private var timerText: TextView? = null
+    private var bar: ProgressBar? = null
+    private var attached = false
+    private val handler = Handler(Looper.getMainLooper())
+    private var contextRef: AccessibilityService? = null
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            val ctx = contextRef ?: return
+            if (!attached) return
+            if (SessionBreakMonitor.isBreakActive(ctx)) { hide(); return }
+            val percent = SessionBreakMonitor.sessionElapsedPercent(ctx)
+            val startField = ctx.getSharedPreferences("meferes_session_break", 0)
+                .getLong("session_start_elapsed", 0L)
+            if (startField == 0L) { hide(); return }
+            val elapsedMs = (android.os.SystemClock.elapsedRealtime() - startField).coerceAtLeast(0L)
+            val remainingMs = (50L * 60L * 1000L - elapsedMs).coerceAtLeast(0L)
+            val mins = remainingMs / 60000L
+            val secs = (remainingMs / 1000L) % 60L
+            percentText?.text = "$percent%"
+            timerText?.text = String.format(Locale.getDefault(), "%02d:%02d", mins, secs)
+            bar?.progress = percent
+            handler.postDelayed(this, 1000L)
+        }
+    }
+
+    fun update(service: AccessibilityService, isHome: Boolean) {
+        if (!isHome || SessionBreakMonitor.isBreakActive(service) ||
+            SessionBreakMonitor.sessionElapsedPercent(service) <= 0 &&
+            service.getSharedPreferences("meferes_session_break", 0).getLong("session_start_elapsed", 0L) == 0L) {
+            hide()
+            return
+        }
+        contextRef = service
+        if (!attached) show(service)
+        handler.removeCallbacks(ticker)
+        ticker.run()
+    }
+
+    private fun show(service: AccessibilityService) {
+        val density = service.resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+        val label = TextView(service).apply {
+            text = "⌛"
+            textSize = 17f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+        }
+        percentText = TextView(service).apply {
+            text = "0%"
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+        }
+        timerText = TextView(service).apply {
+            text = "50:00"
+            textSize = 10f
+            setTextColor(Color.LTGRAY)
+        }
+        bar = ProgressBar(service, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(255, 190, 70))
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.DKGRAY)
+        }
+        val details = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(percentText)
+            addView(bar, LinearLayout.LayoutParams(dp(48), dp(4)).apply { topMargin = dp(2) })
+            addView(timerText)
+        }
+        root = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(7), dp(5), dp(7), dp(5))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xCC151922.toInt())
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), 0x887F8794.toInt())
+            }
+            addView(label, LinearLayout.LayoutParams(dp(24), dp(36)))
+            addView(details, LinearLayout.LayoutParams(dp(52), dp(42)))
+        }
+        windowManager = service.getSystemService(AccessibilityService.WINDOW_SERVICE) as WindowManager
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = dp(10)
+            y = dp(78)
+        }
+        try {
+            windowManager?.addView(root, params)
+            attached = true
+        } catch (_: Throwable) { attached = false }
+    }
+
+    fun hide() {
+        handler.removeCallbacks(ticker)
+        if (attached) try { windowManager?.removeView(root) } catch (_: Throwable) { }
+        attached = false
+        root = null
+        percentText = null
+        timerText = null
+        bar = null
+        contextRef = null
+    }
+}
+'''
+(root / 'app/src/main/java/com/agon/app/enforcement/SessionBreakIndicator.kt').write_text(indicator, encoding='utf-8')
+print('Added session hourglass indicator beside the home-screen battery area.')
