@@ -1,0 +1,261 @@
+diff --git a/app/src/main/java/com/agon/app/data/Models.kt b/app/src/main/java/com/agon/app/data/Models.kt
+--- a/app/src/main/java/com/agon/app/data/Models.kt
++++ b/app/src/main/java/com/agon/app/data/Models.kt
+@@
+     val securityMode: Boolean = false,
++    val strictSettingsProtection: Boolean = false,
+     val uninstallUnlockPurchased: Boolean = false,
+diff --git a/app/src/main/java/com/agon/app/data/CoinBank.kt b/app/src/main/java/com/agon/app/data/CoinBank.kt
+--- a/app/src/main/java/com/agon/app/data/CoinBank.kt
++++ b/app/src/main/java/com/agon/app/data/CoinBank.kt
+@@
+-    fun setSecurityMode(enabled: Boolean): Boolean = tx { it.copy(securityMode = enabled) }
++    fun setSecurityMode(enabled: Boolean): Boolean = tx { it.copy(securityMode = enabled) }
++    fun setStrictSettingsProtection(enabled: Boolean): Boolean =
++        tx { it.copy(strictSettingsProtection = enabled) }
++
++    /** Charges only after the user confirms the one-time Settings override in the PIN screen. */
++    fun purchaseStrictSettingsOverride(): Boolean = tx { s ->
++        if (!s.strictSettingsProtection) return@tx null
++        val paid = debit(s, 2000, System.currentTimeMillis()) ?: return@tx null
++        paid.log(-2000, "Strict Settings override", "Paid 2000 Coins for temporary Device Admin settings access")
++    }
+@@
+diff --git a/app/src/main/java/com/agon/app/enforcement/StrictSettingsProtection.kt b/app/src/main/java/com/agon/app/enforcement/StrictSettingsProtection.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/main/java/com/agon/app/enforcement/StrictSettingsProtection.kt
+@@
++package com.agon.app.enforcement
++
++import android.app.Activity
++import android.content.Intent
++import android.graphics.Color
++import android.os.Bundle
++import android.os.SystemClock
++import android.view.Gravity
++import android.view.ViewGroup
++import android.widget.Button
++import android.widget.EditText
++import android.widget.LinearLayout
++import android.widget.TextView
++import com.agon.app.MainActivity
++import com.agon.app.data.CoinBank
++
++/** Short-lived, explicit exception after the user enters the Hidden Apps PIN and pays. */
++object StrictSettingsProtection {
++    @Volatile private var allowUntilElapsed: Long = 0L
++
++    fun isTemporaryAccessAllowed(): Boolean =
++        SystemClock.elapsedRealtime() < allowUntilElapsed
++
++    fun grantTemporaryAccess() {
++        allowUntilElapsed = SystemClock.elapsedRealtime() + 120_000L
++    }
++}
++
++class StrictSettingsProtectionActivity : Activity() {
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        CoinBank.init(this)
++
++        val ownerActive = DeviceOwner.isOwner(this)
++        val pad = (22 * resources.displayMetrics.density).toInt()
++        val root = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            gravity = Gravity.CENTER_VERTICAL
++            setPadding(pad, pad, pad, pad)
++            setBackgroundColor(Color.rgb(15, 17, 22))
++        }
++        fun text(value: String, size: Float, color: Int, bold: Boolean = false): TextView =
++            TextView(this).apply {
++                text = value
++                textSize = size
++                setTextColor(color)
++                if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
++                setPadding(0, pad / 3, 0, pad / 3)
++            }
++
++        root.addView(text("MEFERES · STRICT SETTINGS PROTECTION", 17f, Color.WHITE, true))
++        root.addView(text(
++            if (ownerActive)
++                "Device Owner is active. Android already protects this app from being disabled as a device administrator. No Coins are needed or charged."
++            else
++                "Access to the Device admin apps page is protected. Enter your Hidden Apps PIN and confirm the 2000 Coins payment to open it temporarily.",
++            14f, Color.LTGRAY
++        ))
++
++        if (ownerActive) {
++            val back = Button(this).apply {
++                text = "Return to MEFERES"
++                setOnClickListener {
++                    startActivity(Intent(this@StrictSettingsProtectionActivity, MainActivity::class.java)
++                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
++                    finish()
++                }
++            }
++            root.addView(back, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
++        } else {
++            root.addView(text("Balance: ${CoinBank.balance()} Coins", 14f, Color.WHITE, true))
++            val pin = EditText(this).apply {
++                hint = "Hidden Apps PIN"
++                setHintTextColor(Color.GRAY)
++                setTextColor(Color.WHITE)
++                inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
++                setSingleLine(true)
++            }
++            root.addView(pin, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
++            val message = text("", 13f, Color.rgb(255, 120, 100))
++            root.addView(message)
++            val pay = Button(this).apply {
++                text = "Confirm · Pay 2000 Coins · Open Settings"
++                setOnClickListener {
++                    val entered = pin.text?.toString().orEmpty()
++                    when {
++                        !CoinBank.verifyHiddenPin(entered) -> message.text = "Incorrect PIN"
++                        CoinBank.balance() < 2000 -> message.text = "Insufficient Coins. 2000 Coins are required."
++                        !CoinBank.purchaseStrictSettingsOverride() -> message.text = "Payment failed. No access was granted."
++                        else -> {
++                            StrictSettingsProtection.grantTemporaryAccess()
++                            try {
++                                startActivity(Intent("android.settings.DEVICE_ADMIN_SETTINGS"))
++                            } catch (_: Throwable) {
++                                try { startActivity(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)) }
++                                catch (_: Throwable) { message.text = "Android Settings page is unavailable."; return@setOnClickListener }
++                            }
++                            finish()
++                        }
++                    }
++                }
++            }
++            root.addView(pay, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
++            val cancel = Button(this).apply {
++                text = "Cancel"
++                setOnClickListener {
++                    startActivity(Intent(this@StrictSettingsProtectionActivity, MainActivity::class.java)
++                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
++                    finish()
++                }
++            }
++            root.addView(cancel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
++        }
++        setContentView(root)
++    }
++}
+diff --git a/app/src/main/java/com/agon/app/enforcement/MeferesAccessibilityService.kt b/app/src/main/java/com/agon/app/enforcement/MeferesAccessibilityService.kt
+--- a/app/src/main/java/com/agon/app/enforcement/MeferesAccessibilityService.kt
++++ b/app/src/main/java/com/agon/app/enforcement/MeferesAccessibilityService.kt
+@@
+ import android.content.ComponentName
++import android.content.Intent
+ import android.view.accessibility.AccessibilityEvent
+@@
+ class MeferesAccessibilityService : AccessibilityService() {
+     private val activityCache = HashMap<String, Boolean>()
++    private var lastStrictPromptAt = 0L
+@@
+     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+-        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
++        if (event == null) return
+         val pkg = event.packageName?.toString() ?: return
++        if (pkg == "com.android.settings" &&
++            CoinBank.state.value.strictSettingsProtection &&
++            !StrictSettingsProtection.isTemporaryAccessAllowed() &&
++            (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
++                event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) &&
++            isDeviceAdminSettingsPage(event)
++        ) {
++            val now = SystemClock.elapsedRealtime()
++            if (now - lastStrictPromptAt > 1800L) {
++                lastStrictPromptAt = now
++                try {
++                    startActivity(Intent(this, StrictSettingsProtectionActivity::class.java)
++                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
++                } catch (_: Throwable) { }
++            }
++            return
++        }
++        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+         val cls = event.className?.toString() ?: return
+@@
+         if (isActivity) Enforcer.onForegroundActivity(pkg)
+     }
++
++    private fun isDeviceAdminSettingsPage(event: AccessibilityEvent): Boolean {
++        val phrases = listOf(
++            "device admin apps", "device administrators", "device admin app",
++            "تطبيقات مسؤول الجهاز", "تطبيقات مسؤولي الجهاز", "مسؤولو الجهاز",
++            "مسؤولي الجهاز", "مديرو الجهاز", "إدارة مسؤولي الجهاز"
++        )
++        val eventText = event.text?.joinToString(" ") { it.toString() }.orEmpty()
++        if (phrases.any { eventText.contains(it, ignoreCase = true) }) return true
++        val root = rootInActiveWindow ?: return false
++        return phrases.any { phrase ->
++            try { root.findAccessibilityNodeInfosByText(phrase).isNotEmpty() }
++            catch (_: Throwable) { false }
++        }
++    }
+@@
+diff --git a/app/src/main/res/xml/accessibility_config.xml b/app/src/main/res/xml/accessibility_config.xml
+--- a/app/src/main/res/xml/accessibility_config.xml
++++ b/app/src/main/res/xml/accessibility_config.xml
+@@
+-    android:accessibilityEventTypes="typeWindowStateChanged"
++    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+@@
+-    android:canRetrieveWindowContent="false"
++    android:canRetrieveWindowContent="true"
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@
+         <activity
+             android:name=".ui.GateActivity"
+@@
+             android:windowSoftInputMode="adjustResize" />
++
++        <activity
++            android:name=".enforcement.StrictSettingsProtectionActivity"
++            android:exported="false"
++            android:excludeFromRecents="true"
++            android:launchMode="singleTop" />
+diff --git a/app/src/main/java/com/agon/app/ui/screens/SettingsScreen.kt b/app/src/main/java/com/agon/app/ui/screens/SettingsScreen.kt
+--- a/app/src/main/java/com/agon/app/ui/screens/SettingsScreen.kt
++++ b/app/src/main/java/com/agon/app/ui/screens/SettingsScreen.kt
+@@
+             item {
+                 SectionLabel("Tasks backup · .mfrs", Modifier.padding(start = 20.dp, top = 16.dp))
++            }
++            item {
++                SectionLabel("Strict Settings Protection", Modifier.padding(start = 20.dp, top = 16.dp))
++                LuxCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp), padding = PaddingValues(14.dp)) {
++                    Text("Monitor only the Android Device admin apps page. If it is opened while protection is ON, MEFERES places a PIN and payment screen above it.", color = Ivory, fontWeight = FontWeight.SemiBold)
++                    Row(verticalAlignment = Alignment.CenterVertically) {
++                        Checkbox(
++                            checked = currentState.strictSettingsProtection,
++                            onCheckedChange = { enabled ->
++                                when {
++                                    enabled && !CoinBank.hasHiddenPin() -> notify("Create a Hidden Apps PIN first")
++                                    enabled && !Perms.isA11yEnabled(ctx) -> notify("Enable MEFERES Accessibility service first")
++                                    else -> {
++                                        CoinBank.setStrictSettingsProtection(enabled)
++                                        notify(if (enabled) "Strict Settings Protection enabled" else "Strict Settings Protection disabled")
++                                    }
++                                }
++                            }
++                        )
++                        Column(Modifier.weight(1f)) {
++                            Text(if (currentState.strictSettingsProtection) "Protection is ON" else "Protection is OFF", color = Ivory, fontWeight = FontWeight.SemiBold)
++                            Text("Temporary access requires the Hidden Apps PIN and a confirmed 2000 Coins payment. Device Owner protection cannot be removed through this payment.", color = Muted, fontSize = 11.sp)
++                        }
++                    }
++                    Text(
++                        if (isOwner) "Device Owner is active: Android itself prevents ordinary deactivation of this administrator."
++                        else "Requires MEFERES Accessibility permission. The service reads text only while Android Settings is foregrounded and checks for the Device admin apps page.",
++                        color = Muted, fontSize = 11.sp
++                    )
++                }
++            }
++            item {
++                SectionLabel("Tasks backup · .mfrs", Modifier.padding(start = 20.dp, top = 16.dp))
+                 LuxCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp), padding = PaddingValues(12.dp)) {
