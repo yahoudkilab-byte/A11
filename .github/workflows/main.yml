@@ -118,12 +118,6 @@ jobs:
 
           echo "dir=$DIR" >> "$GITHUB_OUTPUT"
 
-      - name: Inspect app drawer source temporarily
-        shell: bash
-        run: |
-          DIR="${{ steps.project.outputs.dir }}"
-          sed -n '1,420p' "$DIR/app/src/main/java/com/agon/app/ui/screens/AppDrawerScreen.kt"
-
       # 6. Apply maintained source patch
       - name: Apply uninstall Coins feature
         shell: bash
