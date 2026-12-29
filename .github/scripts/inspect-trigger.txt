@@ -1,1 +1,0 @@
-Temporary trigger to inspect AppDrawerScreen source; remove after inspection.
